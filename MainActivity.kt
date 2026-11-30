@@ -39,9 +39,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -305,10 +304,10 @@ fun PowerampPulseScreen() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.MusicNote,
+                            imageVector = Icons.Rounded.Star,
                             contentDescription = null,
                             tint = if (selected) Color(0xFFFFD60A) else Color(0xFF3B82F6),
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -480,12 +479,34 @@ fun PlayButtonWithPulseRing(
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = if (isPlaying) "Pausar" else "Reproducir",
-                tint = Color.White,
-                modifier = Modifier.size(42.dp)
-            )
+            if (isPlaying) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(7.dp)
+                            .height(24.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(7.dp)
+                            .height(24.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White)
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Reproducir",
+                    tint = Color.White,
+                    modifier = Modifier.size(42.dp)
+                )
+            }
         }
     }
 }
@@ -517,5 +538,4 @@ private fun loadAudioTracks(context: android.content.Context): List<AudioTrack> 
             result.add(AudioTrack(id, title, artist, uri, duration))
         }
     }
-    return result
-}
+    
