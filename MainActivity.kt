@@ -802,7 +802,7 @@ private fun GroupRowItem(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            if (isAlbum) Icons.Rounded.Album else Icons.Rounded.Person,
+            if (isAlbum) Icons.Rounded.Menu else Icons.Rounded.Person,
             contentDescription = null,
             tint = if (isAlbum) Color(0xFFFFD60A) else Color(0xFF38BDF8),
             modifier = Modifier.size(22.dp)
