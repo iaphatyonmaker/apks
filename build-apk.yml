@@ -22,8 +22,16 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Organize project structure & Gradle wrapper
+        run: |
+          mkdir -p app/src/main/java/com/example/poweramppulseplayer
+          mkdir -p .github/workflows
+          cp build-apk.yml .github/workflows/build-apk.yml
+          mv app-build.gradle.kts app/build.gradle.kts
+          mv AndroidManifest.xml app/src/main/AndroidManifest.xml
+          mv MainActivity.kt app/src/main/java/com/example/poweramppulseplayer/MainActivity.kt
+          gradle wrapper --gradle-version 8.5 --distribution-type bin
+          chmod +x gradlew
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug
