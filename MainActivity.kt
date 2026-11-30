@@ -2,6 +2,7 @@ package com.example.poweramppulseplayer
 
 import android.Manifest
 import android.content.ContentUris
+import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.net.Uri
@@ -24,7 +25,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,7 +40,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -81,18 +80,14 @@ data class AudioTrack(
     val id: Long,
     val title: String,
     val artist: String,
-    val uri: Uri,
-    val durationMs: Long
+    val uri: Uri
 )
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = Color(0xFF07080C)
-            ) {
+            Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF07080C)) {
                 PowerampPulseScreen()
             }
         }
@@ -102,72 +97,59 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun PowerampPulseScreen() {
     val context = LocalContext.current
-    val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
 
-    var hasPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
-        )
+    var hasPerm by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED)
     }
-
     var tracks by remember { mutableStateOf<List<AudioTrack>>(emptyList()) }
-    var currentIndex by remember { mutableIntStateOf(-1) }
+    var currentIdx by remember { mutableIntStateOf(-1) }
     var isPlaying by remember { mutableStateOf(false) }
-    var showLibrary by remember { mutableStateOf(false) }
-    var currentPositionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(1L) }
+    var showList by remember { mutableStateOf(false) }
+    var posMs by remember { mutableLongStateOf(0L) }
+    var durMs by remember { mutableLongStateOf(1L) }
+    val player = remember { MediaPlayer() }
 
-    val mediaPlayer = remember { MediaPlayer() }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasPermission = granted
-        if (granted) {
-            tracks = loadAudioTracks(context)
-        }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        hasPerm = ok
+        if (ok) tracks = loadTracks(context)
     }
 
-    LaunchedEffect(hasPermission) {
-        if (hasPermission && tracks.isEmpty()) {
-            tracks = loadAudioTracks(context)
-        }
+    LaunchedEffect(hasPerm) {
+        if (hasPerm && tracks.isEmpty()) tracks = loadTracks(context)
     }
 
-    fun playTrackAt(index: Int) {
+    fun playAt(index: Int) {
         if (index !in tracks.indices) return
-        val track = tracks[index]
-        currentIndex = index
+        currentIdx = index
         try {
-            mediaPlayer.reset()
-            mediaPlayer.setDataSource(context, track.uri)
-            mediaPlayer.prepare()
-            mediaPlayer.start()
-            durationMs = mediaPlayer.duration.coerceAtLeast(1).toLong()
-            currentPositionMs = 0L
+            player.reset()
+            player.setDataSource(context, tracks[index].uri)
+            player.prepare()
+            player.start()
+            durMs = player.duration.coerceAtLeast(1).toLong()
+            posMs = 0L
             isPlaying = true
         } catch (_: Exception) {
             isPlaying = false
         }
     }
 
-    fun togglePlayPause() {
-        if (currentIndex !in tracks.indices) {
-            if (tracks.isNotEmpty()) {
-                playTrackAt(0)
-            }
+    fun togglePlay() {
+        if (currentIdx !in tracks.indices) {
+            if (tracks.isNotEmpty()) playAt(0)
             return
         }
         try {
-            if (mediaPlayer.isPlaying) {
-                mediaPlayer.pause()
+            if (player.isPlaying) {
+                player.pause()
                 isPlaying = false
             } else {
-                mediaPlayer.start()
+                player.start()
                 isPlaying = true
             }
         } catch (_: Exception) {
@@ -178,36 +160,26 @@ fun PowerampPulseScreen() {
     LaunchedEffect(isPlaying) {
         while (isPlaying) {
             try {
-                if (mediaPlayer.isPlaying) {
-                    currentPositionMs = mediaPlayer.currentPosition.toLong()
-                    durationMs = mediaPlayer.duration.coerceAtLeast(1).toLong()
+                if (player.isPlaying) {
+                    posMs = player.currentPosition.toLong()
+                    durMs = player.duration.coerceAtLeast(1).toLong()
                 }
-            } catch (_: Exception) {
-            }
+            } catch (_: Exception) {}
             delay(200L)
         }
     }
 
     DisposableEffect(Unit) {
-        mediaPlayer.setOnCompletionListener {
-            if (tracks.isNotEmpty()) {
-                val nextIndex = (currentIndex + 1) % tracks.size
-                playTrackAt(nextIndex)
-            } else {
-                isPlaying = false
-            }
+        player.setOnCompletionListener {
+            if (tracks.isNotEmpty()) playAt((currentIdx + 1) % tracks.size) else isPlaying = false
         }
-        onDispose {
-            mediaPlayer.release()
-        }
+        onDispose { player.release() }
     }
 
-    val currentTrack = tracks.getOrNull(currentIndex)
+    val current = tracks.getOrNull(currentIdx)
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 18.dp),
+        modifier = Modifier.fillMaxSize().padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -216,40 +188,23 @@ fun PowerampPulseScreen() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
+                Text("POWERAMP PULSE", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
                 Text(
-                    text = "POWERAMP PULSE",
-                    color = Color.White,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 18.sp,
-                    letterSpacing = 1.2.sp
-                )
-                Text(
-                    text = if (isPlaying) "Visualizador tricolor activo" else "Motor de audio listo",
+                    if (isPlaying) "Visualizador tricolor activo" else "Motor de audio listo",
                     color = Color(0xFFA0A8C0),
                     fontSize = 12.sp
                 )
             }
-
             Surface(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable { showLibrary = !showLibrary },
+                modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable { showList = !showList },
                 color = Color(0xFF151926),
                 shape = RoundedCornerShape(20.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Menu,
-                        contentDescription = "Biblioteca",
-                        tint = Color(0xFFFFD60A),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Menu, contentDescription = null, tint = Color(0xFFFFD60A), modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (showLibrary) "Reproductor" else "Canciones (${tracks.size})",
+                        if (showList) "Reproductor" else "Canciones (${tracks.size})",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -258,119 +213,54 @@ fun PowerampPulseScreen() {
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(Modifier.height(16.dp))
 
-        if (!hasPermission) {
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "Permiso necesario para leer tus canciones",
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = { permissionLauncher.launch(audioPermission) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8))
-                    ) {
-                        Text("Conceder permiso de audio", color = Color.White)
-                    }
+        if (!hasPerm) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Button(
+                    onClick = { launcher.launch(permission) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8))
+                ) {
+                    Text("Conceder permiso de audio", color = Color.White)
                 }
             }
-        } else if (showLibrary) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                itemsIndexed(tracks) { index, track ->
-                    val selected = index == currentIndex
+        } else if (showList) {
+            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(tracks) { idx, track ->
+                    val sel = idx == currentIdx
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) Color(0xFF1B2440) else Color(0xFF111520))
+                            .background(if (sel) Color(0xFF1B2440) else Color(0xFF111520))
                             .clickable {
-                                playTrackAt(index)
-                                showLibrary = false
+                                playAt(idx)
+                                showList = false
                             }
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = null,
-                            tint = if (selected) Color(0xFFFFD60A) else Color(0xFF3B82F6),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = track.artist,
-                                color = Color(0xFF9AA3BD),
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.artist, color = Color(0xFF9AA3BD), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
         } else {
-            Spacer(modifier = Modifier.weight(1f))
-
-            Text(
-                text = currentTrack?.title ?: "Sin canción seleccionada",
-                color = Color(0xFFF8FAFC),
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = currentTrack?.artist ?: "Toca 'Canciones' para elegir un archivo",
-                color = Color(0xFF94A3B8),
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            PlayButtonWithPulseRing(
-                isPlaying = isPlaying,
-                onClick = { togglePlayPause() }
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
-
+            Spacer(Modifier.weight(1f))
+            Text(current?.title ?: "Sin canción seleccionada", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            Text(current?.artist ?: "Toca 'Canciones' para elegir un archivo", color = Color(0xFF94A3B8), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(28.dp))
+            PlayButtonWithPulseRing(isPlaying = isPlaying, onClick = { togglePlay() })
+            Spacer(Modifier.height(28.dp))
             Slider(
-                value = if (durationMs > 0L) {
-                    (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    0f
-                },
-                onValueChange = { fraction ->
-                    val targetPos = (fraction * durationMs).toLong()
-                    currentPositionMs = targetPos
-                    try {
-                        mediaPlayer.seekTo(targetPos.toInt())
-                    } catch (_: Exception) {
-                    }
+                value = if (durMs > 0L) (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                onValueChange = { frac ->
+                    val target = (frac * durMs).toLong()
+                    posMs = target
+                    try { player.seekTo(target.toInt()) } catch (_: Exception) {}
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = SliderDefaults.colors(
@@ -379,60 +269,47 @@ fun PowerampPulseScreen() {
                     inactiveTrackColor = Color(0xFF1E2436)
                 )
             )
-
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-fun PlayButtonWithPulseRing(
-    isPlaying: Boolean,
-    onClick: () -> Unit
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse_ring")
-    val phase by infiniteTransition.animateFloat(
+fun PlayButtonWithPulseRing(isPlaying: Boolean, onClick: () -> Unit) {
+    val tr = rememberInfiniteTransition(label = "ring")
+    val phase by tr.animateFloat(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
+        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Restart),
         label = "phase"
     )
-    val breath by infiniteTransition.animateFloat(
+    val breath by tr.animateFloat(
         initialValue = 0.35f,
         targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 750, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        animationSpec = infiniteRepeatable(tween(750, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "breath"
     )
 
-    val activeAmp = if (isPlaying) breath else 0.08f
-    val activePhase = if (isPlaying) phase else 0f
+    val amp = if (isPlaying) breath else 0.08f
+    val p = if (isPlaying) phase else 0f
 
-    Box(
-        modifier = Modifier.size(210.dp),
-        contentAlignment = Alignment.Center
-    ) {
+    Box(modifier = Modifier.size(210.dp), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val baseRadius = size.minDimension * 0.25f
-            val waveAmplitude = size.minDimension * 0.075f * activeAmp
+            val baseR = size.minDimension * 0.25f
+            val waveAmp = size.minDimension * 0.075f * amp
 
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF1D4ED8).copy(alpha = 0.28f * activeAmp.coerceAtLeast(0.25f)),
-                        Color(0xFFEF4444).copy(alpha = 0.14f * activeAmp),
+                        Color(0xFF1D4ED8).copy(alpha = 0.28f * amp.coerceAtLeast(0.25f)),
+                        Color(0xFFEF4444).copy(alpha = 0.14f * amp),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = baseRadius * 1.9f
+                    radius = baseR * 1.9f
                 ),
-                radius = baseRadius * 1.9f,
+                radius = baseR * 1.9f,
                 center = center
             )
 
@@ -440,102 +317,52 @@ fun PlayButtonWithPulseRing(
             val path = Path()
             for (i in 0..steps) {
                 val angle = (i.toFloat() / steps.toFloat()) * (2.0 * PI).toFloat()
-                val ripple = sin(angle * 6f + activePhase) * waveAmplitude +
-                    cos(angle * 3f - activePhase * 0.7f) * (waveAmplitude * 0.45f)
-                val r = baseRadius + ripple
+                val ripple = sin(angle * 6f + p) * waveAmp + cos(angle * 3f - p * 0.7f) * (waveAmp * 0.45f)
+                val r = baseR + ripple
                 val x = center.x + cos(angle) * r
                 val y = center.y + sin(angle) * r
-                if (i == 0) {
-                    path.moveTo(x, y)
-                } else {
-                    path.lineTo(x, y)
-                }
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             path.close()
 
             drawPath(
                 path = path,
                 brush = Brush.sweepGradient(
-                    colors = listOf(
-                        Color(0xFFFFD60A),
-                        Color(0xFFEF4444),
-                        Color(0xFF2563EB),
-                        Color(0xFFFFD60A)
-                    ),
+                    colors = listOf(Color(0xFFFFD60A), Color(0xFFEF4444), Color(0xFF2563EB), Color(0xFFFFD60A)),
                     center = center
                 ),
-                style = Stroke(
-                    width = 4.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
+                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
             )
         }
 
         Box(
-            modifier = Modifier
-                .size(84.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF1D4ED8))
-                .clickable(onClick = onClick),
+            modifier = Modifier.size(84.dp).clip(CircleShape).background(Color(0xFF1D4ED8)).clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
             if (isPlaying) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(7.dp)
-                            .height(24.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Color.White)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(7.dp)
-                            .height(24.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Color.White)
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(7.dp).height(24.dp).clip(RoundedCornerShape(3.dp)).background(Color.White))
+                    Box(Modifier.width(7.dp).height(24.dp).clip(RoundedCornerShape(3.dp)).background(Color.White))
                 }
             } else {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Reproducir",
-                    tint = Color.White,
-                    modifier = Modifier.size(42.dp)
-                )
+                Icon(Icons.Rounded.PlayArrow, contentDescription = "Reproducir", tint = Color.White, modifier = Modifier.size(42.dp))
             }
         }
     }
 }
 
-private fun loadAudioTracks(context: android.content.Context): List<AudioTrack> {
-    val result = mutableListOf<AudioTrack>()
-    val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-    val projection = arrayOf(
-        MediaStore.Audio.Media._ID,
-        MediaStore.Audio.Media.TITLE,
-        MediaStore.Audio.Media.ARTIST,
-        MediaStore.Audio.Media.DURATION
-    )
-    val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
-    val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
-
-    context.contentResolver.query(collection, projection, selection, null, sortOrder)?.use { cursor ->
-        val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-        val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-        val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-        val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-
-        while (cursor.moveToNext()) {
-            val id = cursor.getLong(idCol)
-            val title = cursor.getString(titleCol) ?: "Pista desconocida"
-            val artist = cursor.getString(artistCol) ?: "Artista desconocido"
-            val duration = cursor.getLong(durationCol)
-            val uri = ContentUris.withAppendedId(collection, id)
-            result.add(AudioTrack(id, title, artist, uri, duration))
+private fun loadTracks(context: Context): List<AudioTrack> {
+    val out = mutableListOf<AudioTrack>()
+    val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    val proj = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
+    context.contentResolver.query(uri, proj, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, "${MediaStore.Audio.Media.TITLE} ASC")?.use { c ->
+        val idC = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+        val tC = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+        val aC = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+        while (c.moveToNext()) {
+            val id = c.getLong(idC)
+            out.add(AudioTrack(id, c.getString(tC) ?: "Pista desconocida", c.getString(aC) ?: "Artista desconocido", ContentUris.withAppendedId(uri, id)))
         }
     }
-    
+    return out
+}
