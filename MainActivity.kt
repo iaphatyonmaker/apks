@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -157,7 +158,7 @@ fun PowerampPulseScreen() {
                                 }
                                 waveSamples = out
                                 val avg = (sum / 64f) * 2.2f
-                                liveLevel = (liveLevel * 0.55f + avg.coerceIn(0f, 1f) * 0.45f).coerceIn(0.05f, 1f)
+                                liveLevel = (liveLevel * 0.65f + avg.coerceIn(0f, 1f) * 0.35f).coerceIn(0.05f, 1f)
                             }
                             override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {}
                         },
@@ -361,17 +362,17 @@ fun PlayButtonWithLiveRing(
     waveSamples: FloatArray,
     onClick: () -> Unit
 ) {
-    val tr = rememberInfiniteTransition(label = "fallback_ring")
-    val fallbackPhase by tr.animateFloat(
+    val tr = rememberInfiniteTransition(label = "pulse_ring")
+    val spinAngle by tr.animateFloat(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Restart),
-        label = "phase"
+        animationSpec = infiniteRepeatable(tween(4200, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "spin"
     )
     val fallbackBreath by tr.animateFloat(
-        initialValue = 0.25f,
+        initialValue = 0.2f,
         targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "breath"
     )
 
@@ -382,41 +383,41 @@ fun PlayButtonWithLiveRing(
         else -> 0.04f
     }
 
-    Box(modifier = Modifier.size(190.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.size(196.dp), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val baseR = size.minDimension * 0.24f
-            val waveAmp = size.minDimension * 0.11f * amp
+            val baseR = size.minDimension * 0.245f
+            val waveAmp = size.minDimension * 0.045f * amp
 
+            // Halo suave tricolor que late con el nivel de audio
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF1D4ED8).copy(alpha = 0.25f * amp.coerceAtLeast(0.15f)),
-                        Color(0xFFEF4444).copy(alpha = 0.14f * amp),
+                        Color(0xFF2563EB).copy(alpha = (0.14f + 0.24f * amp).coerceAtMost(0.42f)),
+                        Color(0xFFEF4444).copy(alpha = (0.08f + 0.16f * amp).coerceAtMost(0.28f)),
+                        Color(0xFFFFD60A).copy(alpha = (0.05f + 0.12f * amp).coerceAtMost(0.20f)),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = baseR * 1.95f
+                    radius = baseR * (1.85f + 0.35f * amp)
                 ),
-                radius = baseR * 1.95f,
+                radius = baseR * (1.85f + 0.35f * amp),
                 center = center
             )
 
-            val steps = 128
+            // Anillo principal suave de onda senoidal continua (sin picos angulosos)
+            val steps = 180
             val path = Path()
             for (i in 0..steps) {
-                val angle = (i.toFloat() / steps.toFloat()) * (2.0 * PI).toFloat()
-                val sampleIdx = ((i.toFloat() / steps.toFloat()) * waveSamples.size).toInt().coerceIn(0, waveSamples.lastIndex)
-                val sample = if (useRealAudio) waveSamples[sampleIdx] else 0f
+                val t = i.toFloat() / steps.toFloat()
+                val angle = t * (2.0 * PI).toFloat()
+                val sampleIdx = (t * waveSamples.size).toInt().coerceIn(0, waveSamples.lastIndex)
+                val audioWave = if (useRealAudio) abs(waveSamples[sampleIdx]) else 0.5f
 
-                val ripple = if (useRealAudio) {
-                    sample * waveAmp * 1.6f + sin(angle * 4f) * (waveAmp * 0.25f)
-                } else {
-                    val p = if (isPlaying) fallbackPhase else 0f
-                    sin(angle * 6f + p) * waveAmp + cos(angle * 3f - p * 0.7f) * (waveAmp * 0.4f)
-                }
+                val phase = if (isPlaying) spinAngle else 0f
+                val smoothWave = sin(angle * 3f + phase) * 0.6f + cos(angle * 2f - phase * 0.5f) * 0.4f
+                val r = baseR + waveAmp * (0.65f + 0.35f * audioWave) * smoothWave
 
-                val r = (baseR + ripple).coerceAtLeast(baseR * 0.82f)
                 val x = center.x + cos(angle) * r
                 val y = center.y + sin(angle) * r
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
@@ -426,11 +427,38 @@ fun PlayButtonWithLiveRing(
             drawPath(
                 path = path,
                 brush = Brush.sweepGradient(
-                    colors = listOf(Color(0xFFFFD60A), Color(0xFFEF4444), Color(0xFF2563EB), Color(0xFFFFD60A)),
+                    colors = listOf(
+                        Color(0xFFFFD60A),
+                        Color(0xFFEF4444),
+                        Color(0xFF2563EB),
+                        Color(0xFFFFD60A)
+                    ),
                     center = center
                 ),
-                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+                style = Stroke(
+                    width = (3.5.dp.toPx() + 2.5.dp.toPx() * amp),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
             )
+
+            // Segundo anillo exterior sutil que se abre suavemente con el pulso
+            if (isPlaying) {
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            Color(0xFFFFD60A).copy(alpha = 0.45f),
+                            Color(0xFFEF4444).copy(alpha = 0.45f),
+                            Color(0xFF2563EB).copy(alpha = 0.45f),
+                            Color(0xFFFFD60A).copy(alpha = 0.45f)
+                        ),
+                        center = center
+                    ),
+                    radius = baseR * (1.28f + 0.14f * amp),
+                    center = center,
+                    style = Stroke(width = 1.8.dp.toPx())
+                )
+            }
         }
 
         Box(
