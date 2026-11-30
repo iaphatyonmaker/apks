@@ -90,7 +90,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF07080C)) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color(0xFF07080C)
+            ) {
                 PowerampPulseScreen()
             }
         }
@@ -100,17 +103,25 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun PowerampPulseScreen() {
     val context = LocalContext.current
-    val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    val audioPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
 
     var hasAudioPerm by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED)
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, audioPerm) ==
+                PackageManager.PERMISSION_GRANTED
+        )
     }
     var hasMicPerm by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        )
     }
 
     var tracks by remember { mutableStateOf<List<AudioTrack>>(emptyList()) }
@@ -124,16 +135,23 @@ fun PowerampPulseScreen() {
 
     val player = remember { MediaPlayer() }
 
-    val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+    val audioLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { ok ->
         hasAudioPerm = ok
         if (ok) tracks = loadTracks(context)
     }
-    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+
+    val micLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { ok ->
         hasMicPerm = ok
     }
 
     LaunchedEffect(hasAudioPerm) {
-        if (hasAudioPerm && tracks.isEmpty()) tracks = loadTracks(context)
+        if (hasAudioPerm && tracks.isEmpty()) {
+            tracks = loadTracks(context)
+        }
     }
 
     DisposableEffect(isPlaying, hasMicPerm, currentIdx) {
@@ -155,13 +173,16 @@ fun PowerampPulseScreen() {
                                 val step = (waveform.size / 64).coerceAtLeast(1)
                                 for (i in 0 until 64) {
                                     val idx = (i * step).coerceAtMost(waveform.lastIndex)
-                                    val sample = ((waveform[idx].toInt() and 0xFF) - 128) / 128f
-                                    out[i] = sample
-                                    sum += abs(sample)
+                                    val s = ((waveform[idx].toInt() and 0xFF) - 128) / 128f
+                                    out[i] = s
+                                    sum += abs(s)
                                 }
                                 waveSamples = out
                                 val avg = (sum / 64f) * 2.2f
-                                liveLevel = (liveLevel * 0.55f + avg.coerceIn(0f, 1f) * 0.45f).coerceIn(0.05f, 1f)
+                                liveLevel = (
+                                    liveLevel * 0.55f +
+                                        avg.coerceIn(0f, 1f) * 0.45f
+                                    ).coerceIn(0.05f, 1f)
                             }
 
                             override fun onFftDataCapture(
@@ -242,7 +263,11 @@ fun PowerampPulseScreen() {
 
     DisposableEffect(Unit) {
         player.setOnCompletionListener {
-            if (tracks.isNotEmpty()) playAt((currentIdx + 1) % tracks.size) else isPlaying = false
+            if (tracks.isNotEmpty()) {
+                playAt((currentIdx + 1) % tracks.size)
+            } else {
+                isPlaying = false
+            }
         }
         onDispose { player.release() }
     }
@@ -306,7 +331,7 @@ fun PowerampPulseScreen() {
         if (!hasAudioPerm) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 Button(
-                    onClick = { audioLauncher.launch(audioPermission) },
+                    onClick = { audioLauncher.launch(audioPerm) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8))
                 ) {
                     Text("Conceder permiso de audio", color = Color.White)
@@ -378,14 +403,22 @@ fun PowerampPulseScreen() {
                     onClick = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF151926))
                 ) {
-                    Text("Activar audio en tiempo real", color = Color(0xFFFFD60A), fontSize = 12.sp)
+                    Text(
+                        "Activar audio en tiempo real",
+                        color = Color(0xFFFFD60A),
+                        fontSize = 12.sp
+                    )
                 }
             }
 
             Spacer(Modifier.weight(1f))
 
             Slider(
-                value = if (durMs > 0L) (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                value = if (durMs > 0L) {
+                    (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                },
                 onValueChange = { frac ->
                     val target = (frac * durMs).toLong()
                     posMs = target
@@ -429,13 +462,19 @@ fun PlayButtonWithLiveRing(
     val fallbackPhase by tr.animateFloat(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(
+            tween(1500, easing = FastOutSlowInEasing),
+            RepeatMode.Restart
+        ),
         label = "phase"
     )
     val fallbackBreath by tr.animateFloat(
         initialValue = 0.25f,
         targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(
+            tween(700, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
         label = "breath"
     )
 
@@ -446,7 +485,10 @@ fun PlayButtonWithLiveRing(
         else -> 0.04f
     }
 
-    Box(modifier = Modifier.size(190.dp), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = Modifier.size(190.dp),
+        contentAlignment = Alignment.Center
+    ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val baseR = size.minDimension * 0.24f
@@ -470,7 +512,8 @@ fun PlayButtonWithLiveRing(
             val path = Path()
             for (i in 0..steps) {
                 val angle = (i.toFloat() / steps.toFloat()) * (2.0 * PI).toFloat()
-                val sampleIdx = ((i.toFloat() / steps.toFloat()) * waveSamples.size).toInt()
+                val sampleIdx = ((i.toFloat() / steps.toFloat()) * waveSamples.size)
+                    .toInt()
                     .coerceIn(0, waveSamples.lastIndex)
                 val sample = if (useRealAudio) waveSamples[sampleIdx] else 0f
 
@@ -513,19 +556,4 @@ fun PlayButtonWithLiveRing(
         ) {
             if (isPlaying) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        Modifier
-                            .width(7.dp)
-                            .height(22.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Color.White)
-                    )
-                    Box(
-                        Modifier
-                            .width(7.dp)
-                            .height(22.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Color
+                    horizontalArrangement = Arra                    horizontalArrangement = Arra
