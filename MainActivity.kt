@@ -9,6 +9,9 @@ import android.media.audiofx.Visualizer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,9 +19,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -67,7 +73,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,6 +106,28 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun pulseDevice(context: Context, strength: Float) {
+    try {
+        val ms = (18L + (strength * 26L).toLong()).coerceIn(16L, 45L)
+        val amp = (60 + (strength * 175).toInt()).coerceIn(50, 255)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            val vib = vm?.defaultVibrator
+            vib?.vibrate(VibrationEffect.createOneShot(ms, amp))
+        } else {
+            @Suppress("DEPRECATION")
+            val vib = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib?.vibrate(VibrationEffect.createOneShot(ms, amp))
+            } else {
+                @Suppress("DEPRECATION")
+                vib?.vibrate(ms)
+            }
+        }
+    } catch (_: Exception) {
+    }
+}
+
 @Composable
 fun PowerampPulseScreen() {
     val context = LocalContext.current
@@ -108,10 +138,18 @@ fun PowerampPulseScreen() {
     }
 
     var hasAudioPerm by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, audioPerm) == PackageManager.PERMISSION_GRANTED)
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, audioPerm) ==
+                PackageManager.PERMISSION_GRANTED
+        )
     }
     var hasMicPerm by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        )
     }
 
     var tracks by remember { mutableStateOf<List<AudioTrack>>(emptyList()) }
@@ -122,14 +160,19 @@ fun PowerampPulseScreen() {
     var durMs by remember { mutableLongStateOf(1L) }
     var liveLevel by remember { mutableFloatStateOf(0f) }
     var waveSamples by remember { mutableStateOf(FloatArray(64) { 0f }) }
+    var lastHapticMs by remember { mutableLongStateOf(0L) }
 
     val player = remember { MediaPlayer() }
 
-    val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+    val audioLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { ok ->
         hasAudioPerm = ok
         if (ok) tracks = loadTracks(context)
     }
-    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+    val micLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { ok ->
         hasMicPerm = ok
     }
 
@@ -145,22 +188,41 @@ fun PowerampPulseScreen() {
                     captureSize = Visualizer.getCaptureSizeRange()[1]
                     setDataCaptureListener(
                         object : Visualizer.OnDataCaptureListener {
-                            override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) {
+                            override fun onWaveFormDataCapture(
+                                v: Visualizer?,
+                                waveform: ByteArray?,
+                                samplingRate: Int
+                            ) {
                                 if (waveform == null || waveform.isEmpty()) return
                                 val out = FloatArray(64)
                                 var sum = 0f
+                                var peak = 0f
                                 val step = (waveform.size / 64).coerceAtLeast(1)
                                 for (i in 0 until 64) {
                                     val idx = (i * step).coerceAtMost(waveform.lastIndex)
                                     val s = ((waveform[idx].toInt() and 0xFF) - 128) / 128f
                                     out[i] = s
-                                    sum += abs(s)
+                                    val a = abs(s)
+                                    sum += a
+                                    if (a > peak) peak = a
                                 }
                                 waveSamples = out
-                                val avg = (sum / 64f) * 2.2f
-                                liveLevel = (liveLevel * 0.65f + avg.coerceIn(0f, 1f) * 0.35f).coerceIn(0.05f, 1f)
+                                val energy = ((sum / 64f) * 1.9f + peak * 0.65f).coerceIn(0f, 1f)
+                                liveLevel = (liveLevel * 0.45f + energy * 0.55f).coerceIn(0.05f, 1f)
+
+                                val now = System.currentTimeMillis()
+                                if (liveLevel > 0.62f && now - lastHapticMs > 170L) {
+                                    lastHapticMs = now
+                                    pulseDevice(context, liveLevel)
+                                }
                             }
-                            override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {}
+
+                            override fun onFftDataCapture(
+                                v: Visualizer?,
+                                fft: ByteArray?,
+                                samplingRate: Int
+                            ) {
+                            }
                         },
                         Visualizer.getMaxCaptureRate(),
                         true,
@@ -178,7 +240,8 @@ fun PowerampPulseScreen() {
             try {
                 visualizer?.enabled = false
                 visualizer?.release()
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -223,7 +286,8 @@ fun PowerampPulseScreen() {
                     posMs = player.currentPosition.toLong()
                     durMs = player.duration.coerceAtLeast(1).toLong()
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
             delay(180L)
         }
     }
@@ -247,7 +311,12 @@ fun PowerampPulseScreen() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text("POWERAMP PULSE", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                Text(
+                    "POWERAMP PULSE",
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 18.sp
+                )
                 Text(
                     if (isPlaying) "Visualizador tricolor activo" else "Motor de audio listo",
                     color = Color(0xFFA0A8C0),
@@ -259,8 +328,16 @@ fun PowerampPulseScreen() {
                 color = Color(0xFF151926),
                 shape = RoundedCornerShape(20.dp)
             ) {
-                Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Menu, contentDescription = null, tint = Color(0xFFFFD60A), modifier = Modifier.size(18.dp))
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Menu,
+                        contentDescription = null,
+                        tint = Color(0xFFFFD60A),
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
                     Text(
                         if (showList) "Reproductor" else "Canciones (${tracks.size})",
@@ -284,7 +361,10 @@ fun PowerampPulseScreen() {
                 }
             }
         } else if (showList) {
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 itemsIndexed(tracks) { idx, track ->
                     val sel = idx == currentIdx
                     Row(
@@ -300,17 +380,42 @@ fun PowerampPulseScreen() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(track.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(track.artist, color = Color(0xFF9AA3BD), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                track.title,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                track.artist,
+                                color = Color(0xFF9AA3BD),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
             }
         } else {
             Spacer(Modifier.weight(1f))
-            Text(current?.title ?: "Sin canción seleccionada", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                current?.title ?: "Sin canción seleccionada",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Spacer(Modifier.height(4.dp))
-            Text(current?.artist ?: "Toca 'Canciones' para elegir un archivo", color = Color(0xFF94A3B8), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                current?.artist ?: "Toca 'Canciones' para elegir un archivo",
+                color = Color(0xFF94A3B8),
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
 
             if (!hasMicPerm) {
                 Spacer(Modifier.height(10.dp))
@@ -318,7 +423,11 @@ fun PowerampPulseScreen() {
                     onClick = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF151926))
                 ) {
-                    Text("Activar audio en tiempo real", color = Color(0xFFFFD60A), fontSize = 12.sp)
+                    Text(
+                        "Activar audio en tiempo real",
+                        color = Color(0xFFFFD60A),
+                        fontSize = 12.sp
+                    )
                 }
             }
 
@@ -329,7 +438,10 @@ fun PowerampPulseScreen() {
                 onValueChange = { frac ->
                     val target = (frac * durMs).toLong()
                     posMs = target
-                    try { player.seekTo(target.toInt()) } catch (_: Exception) {}
+                    try {
+                        player.seekTo(target.toInt())
+                    } catch (_: Exception) {
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = SliderDefaults.colors(
@@ -353,7 +465,6 @@ fun PowerampPulseScreen() {
         }
     }
 }
-
 @Composable
 fun PlayButtonWithLiveRing(
     isPlaying: Boolean,
@@ -362,116 +473,167 @@ fun PlayButtonWithLiveRing(
     waveSamples: FloatArray,
     onClick: () -> Unit
 ) {
-    val tr = rememberInfiniteTransition(label = "pulse_ring")
-    val spinAngle by tr.animateFloat(
+    val tr = rememberInfiniteTransition(label = "spectrum_ring")
+    val spinPhase by tr.animateFloat(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(4200, easing = FastOutSlowInEasing), RepeatMode.Restart),
-        label = "spin"
+        animationSpec = infiniteRepeatable(
+            tween(2600, easing = FastOutSlowInEasing),
+            RepeatMode.Restart
+        ),
+        label = "phase"
     )
-    val fallbackBreath by tr.animateFloat(
-        initialValue = 0.2f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "breath"
+    val fallbackBeat by tr.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            tween(550, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "beat"
     )
 
     val useRealAudio = isPlaying && hasLiveAudio
     val amp = when {
         useRealAudio -> liveLevel.coerceIn(0.05f, 1f)
-        isPlaying -> fallbackBreath
-        else -> 0.04f
+        isPlaying -> fallbackBeat
+        else -> 0.03f
     }
 
-    Box(modifier = Modifier.size(196.dp), contentAlignment = Alignment.Center) {
+    val targetScale = if (isPlaying) 1f + (0.14f * amp) else 1f
+    val buttonScale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "thump_scale"
+    )
+
+    val gradientColors = listOf(
+        Color(0xFFFFC107),
+        Color(0xFFFF5722),
+        Color(0xFF00E676),
+        Color(0xFF00E5FF),
+        Color(0xFF2979FF),
+        Color(0xFFD500F9),
+        Color(0xFFFFC107)
+    )
+
+    Box(modifier = Modifier.size(210.dp), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val baseR = size.minDimension * 0.245f
-            val waveAmp = size.minDimension * 0.045f * amp
+            val baseR = size.minDimension * 0.23f
+            val maxSpike = size.minDimension * 0.15f * amp
 
-            // Halo suave tricolor que late con el nivel de audio
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF2563EB).copy(alpha = (0.14f + 0.24f * amp).coerceAtMost(0.42f)),
-                        Color(0xFFEF4444).copy(alpha = (0.08f + 0.16f * amp).coerceAtMost(0.28f)),
-                        Color(0xFFFFD60A).copy(alpha = (0.05f + 0.12f * amp).coerceAtMost(0.20f)),
+                        Color(0xFF00E5FF).copy(alpha = (0.12f + 0.22f * amp).coerceAtMost(0.38f)),
+                        Color(0xFFFF5722).copy(alpha = (0.08f + 0.18f * amp).coerceAtMost(0.30f)),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = baseR * (1.85f + 0.35f * amp)
+                    radius = baseR * (2.05f + 0.3f * amp)
                 ),
-                radius = baseR * (1.85f + 0.35f * amp),
+                radius = baseR * (2.05f + 0.3f * amp),
                 center = center
             )
 
-            // Anillo principal suave de onda senoidal continua (sin picos angulosos)
-            val steps = 180
-            val path = Path()
+            val steps = 160
+            val fillPath = Path()
+            val ringPath = Path()
+
             for (i in 0..steps) {
                 val t = i.toFloat() / steps.toFloat()
                 val angle = t * (2.0 * PI).toFloat()
                 val sampleIdx = (t * waveSamples.size).toInt().coerceIn(0, waveSamples.lastIndex)
-                val audioWave = if (useRealAudio) abs(waveSamples[sampleIdx]) else 0.5f
+                val rawSample = if (useRealAudio) abs(waveSamples[sampleIdx]) else 0.5f
 
-                val phase = if (isPlaying) spinAngle else 0f
-                val smoothWave = sin(angle * 3f + phase) * 0.6f + cos(angle * 2f - phase * 0.5f) * 0.4f
-                val r = baseR + waveAmp * (0.65f + 0.35f * audioWave) * smoothWave
+                val harmonic = abs(sin(angle * 7f + spinPhase)) * 0.65f +
+                    abs(cos(angle * 11f - spinPhase * 0.8f)) * 0.35f
+                val spike = if (isPlaying) {
+                    maxSpike * (0.35f + 0.65f * rawSample) * harmonic
+                } else {
+                    0f
+                }
 
+                val r = baseR + spike
                 val x = center.x + cos(angle) * r
                 val y = center.y + sin(angle) * r
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+
+                if (i == 0) {
+                    fillPath.moveTo(x, y)
+                    ringPath.moveTo(x, y)
+                } else {
+                    fillPath.lineTo(x, y)
+                    ringPath.lineTo(x, y)
+                }
             }
-            path.close()
+            fillPath.close()
+            ringPath.close()
+
+            if (isPlaying) {
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.sweepGradient(
+                        colors = gradientColors.map { it.copy(alpha = (0.20f + 0.25f * amp).coerceAtMost(0.45f)) },
+                        center = center
+                    ),
+                    style = Fill
+                )
+            }
 
             drawPath(
-                path = path,
-                brush = Brush.sweepGradient(
-                    colors = listOf(
-                        Color(0xFFFFD60A),
-                        Color(0xFFEF4444),
-                        Color(0xFF2563EB),
-                        Color(0xFFFFD60A)
-                    ),
-                    center = center
-                ),
+                path = ringPath,
+                brush = Brush.sweepGradient(colors = gradientColors, center = center),
                 style = Stroke(
-                    width = (3.5.dp.toPx() + 2.5.dp.toPx() * amp),
+                    width = (3.5.dp.toPx() + 2.dp.toPx() * amp),
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 )
             )
-
-            // Segundo anillo exterior sutil que se abre suavemente con el pulso
-            if (isPlaying) {
-                drawCircle(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            Color(0xFFFFD60A).copy(alpha = 0.45f),
-                            Color(0xFFEF4444).copy(alpha = 0.45f),
-                            Color(0xFF2563EB).copy(alpha = 0.45f),
-                            Color(0xFFFFD60A).copy(alpha = 0.45f)
-                        ),
-                        center = center
-                    ),
-                    radius = baseR * (1.28f + 0.14f * amp),
-                    center = center,
-                    style = Stroke(width = 1.8.dp.toPx())
-                )
-            }
         }
 
         Box(
-            modifier = Modifier.size(78.dp).clip(CircleShape).background(Color(0xFF1D4ED8)).clickable(onClick = onClick),
+            modifier = Modifier
+                .graphicsLayer {
+                    scaleX = buttonScale
+                    scaleY = buttonScale
+                }
+                .size(78.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF1D4ED8))
+                .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
             if (isPlaying) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(7.dp).height(22.dp).clip(RoundedCornerShape(3.dp)).background(Color.White))
-                    Box(Modifier.width(7.dp).height(22.dp).clip(RoundedCornerShape(3.dp)).background(Color.White))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .width(7.dp)
+                            .height(22.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White)
+                    )
+                    Box(
+                        Modifier
+                            .width(7.dp)
+                            .height(22.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White)
+                    )
                 }
             } else {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = "Reproducir", tint = Color.White, modifier = Modifier.size(40.dp))
+                Icon(
+                    Icons.Rounded.PlayArrow,
+                    contentDescription = "Reproducir",
+                    tint = Color.White,
+                    modifier = Modifier.size(40.dp)
+                )
             }
         }
     }
@@ -480,14 +642,31 @@ fun PlayButtonWithLiveRing(
 private fun loadTracks(context: Context): List<AudioTrack> {
     val out = mutableListOf<AudioTrack>()
     val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-    val proj = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
-    context.contentResolver.query(uri, proj, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, "${MediaStore.Audio.Media.TITLE} ASC")?.use { c ->
+    val proj = arrayOf(
+        MediaStore.Audio.Media._ID,
+        MediaStore.Audio.Media.TITLE,
+        MediaStore.Audio.Media.ARTIST
+    )
+    context.contentResolver.query(
+        uri,
+        proj,
+        "${MediaStore.Audio.Media.IS_MUSIC} != 0",
+        null,
+        "${MediaStore.Audio.Media.TITLE} ASC"
+    )?.use { c ->
         val idC = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
         val tC = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
         val aC = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
         while (c.moveToNext()) {
             val id = c.getLong(idC)
-            out.add(AudioTrack(id, c.getString(tC) ?: "Pista desconocida", c.getString(aC) ?: "Artista desconocido", ContentUris.withAppendedId(uri, id)))
+            out.add(
+                AudioTrack(
+                    id,
+                    c.getString(tC) ?: "Pista desconocida",
+                    c.getString(aC) ?: "Artista desconocido",
+                    ContentUris.withAppendedId(uri, id)
+                )
+            )
         }
     }
     return out
