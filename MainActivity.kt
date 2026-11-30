@@ -901,7 +901,7 @@ fun PlayButtonWithLiveRing(
                 val sampleIdx = (t * waveSamples.size).toInt().coerceIn(0, waveSamples.lastIndex)
                 val rawSample = if (useRealAudio) abs(waveSamples[sampleIdx]) else 0.5f
 
-                val harmonic = abs(sin(angle * 7f + spinPhase)) * 0.65f +
+                                val harmonic = abs(sin(angle * 7f + spinPhase)) * 0.65f +
                     abs(cos(angle * 11f - spinPhase * 0.8f)) * 0.35f
                 val spike = if (isPlaying) {
                     maxSpike * (0.35f + 0.65f * rawSample) * harmonic
@@ -918,8 +918,79 @@ fun PlayButtonWithLiveRing(
                     ringPath.moveTo(x, y)
                 } else {
                     fillPath.lineTo(x, y)
-                    ringPath.line
-                    private fun loadTracks(context: Context): List<AudioTrack> {
+                    ringPath.lineTo(x, y)
+                }
+            }
+            fillPath.close()
+            ringPath.close()
+
+            if (isPlaying) {
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.sweepGradient(
+                        colors = gradientColors.map { it.copy(alpha = (0.20f + 0.25f * amp).coerceAtMost(0.45f)) },
+                        center = center
+                    ),
+                    style = Fill
+                )
+            }
+
+            drawPath(
+                path = ringPath,
+                brush = Brush.sweepGradient(colors = gradientColors, center = center),
+                style = Stroke(
+                    width = (3.5.dp.toPx() + 2.dp.toPx() * amp),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .graphicsLayer {
+                    scaleX = buttonScale
+                    scaleY = buttonScale
+                }
+                .size(78.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF1D4ED8))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isPlaying) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .width(7.dp)
+                            .height(22.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White)
+                    )
+                    Box(
+                        Modifier
+                            .width(7.dp)
+                            .height(22.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White)
+                    )
+                }
+            } else {
+                Icon(
+                    Icons.Rounded.PlayArrow,
+                    contentDescription = "Reproducir",
+                    tint = Color.White,
+                    modifier = Modifier.size(40.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun loadTracks(context: Context): List<AudioTrack> {
     val out = mutableListOf<AudioTrack>()
     val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     val proj = arrayOf(
@@ -966,5 +1037,4 @@ fun PlayButtonWithLiveRing(
         }
     }
     return out
-                    }
-                    
+}
