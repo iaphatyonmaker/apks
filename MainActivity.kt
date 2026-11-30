@@ -52,10 +52,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
@@ -665,7 +663,7 @@ fun PowerampPulseScreen() {
                     )
                 } else {
                     Icon(
-                        Icons.Rounded.MusicNote,
+                        Icons.Rounded.PlayArrow,
                         contentDescription = null,
                         tint = Color(0xFF38BDF8).copy(alpha = 0.75f),
                         modifier = Modifier.size(84.dp)
@@ -1035,6 +1033,6 @@ private fun loadTracks(context: Context): List<AudioTrack> {
                 )
             )
         }
-    }
+    } 
     return out
 }
